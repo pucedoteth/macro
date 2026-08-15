@@ -178,6 +178,25 @@ registerComponent(
   })
 );
 
+registerComponent(
+  'recent',
+  withAuth(() => {
+    usePageViewTracking('recent');
+    const preset = getViewPreset('recent');
+    return (
+      <SoupView
+        viewName="Recent"
+        initialFilters={preset?.filters}
+        initialClientFilters={preset?.clientFilters}
+        // The order is the server's touched-by-me order; a client sort
+        // would re-sort the page by updatedAt and erase it.
+        initialClientSort={[]}
+        disableLocalSearch
+      />
+    );
+  })
+);
+
 const ActivityView = lazy(() =>
   import('@app/features/activity-timeline/activity-view').then((module) => ({
     default: module.ActivityView,
