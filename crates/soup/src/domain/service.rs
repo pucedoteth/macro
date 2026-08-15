@@ -434,7 +434,6 @@ where
                 limit,
                 after,
                 filter: cursor.filter().as_ref(),
-                include_projects: matches!(soup_type, SoupType::UnExpanded),
                 link_ids: &link_ids,
             })
             .await
@@ -454,13 +453,19 @@ where
             .flatten();
 
         let mut main_entities = Vec::new();
+        let mut project_entities = Vec::new();
         let mut channel_ids = Vec::new();
         let mut email_ids = Vec::new();
         for candidate in &touched {
             match candidate.entity.entity_type {
-                EntityType::Document | EntityType::Chat | EntityType::Project => {
+                EntityType::Document | EntityType::Chat => {
                     main_entities.push(candidate.entity.copied())
                 }
+                // Projects hydrate through the unexpanded by-ids query for
+                // both soup types: the expanded one deliberately omits
+                // project rows, but a project the user touched is a row of
+                // this feed, exactly as in the timestamp-sorted views.
+                EntityType::Project => project_entities.push(candidate.entity.copied()),
                 EntityType::Channel => match Uuid::parse_str(&candidate.entity.entity_id) {
                     Ok(id) => channel_ids.push(id),
                     Err(error) => {
@@ -525,8 +530,22 @@ where
             .map_err(anyhow::Error::from)
             .map_err(SoupErr::from)
         };
-        let (main_items, channel_candidates, email_candidates) = tokio::join!(
+        let project_items_fut = async {
+            if project_entities.is_empty() {
+                return Ok(Vec::new());
+            }
+            self.soup_storage
+                .unexpanded_soup_by_ids(AdvancedSortParams {
+                    entities: &project_entities,
+                    user_id: user.copied(),
+                })
+                .await
+                .map_err(anyhow::Error::from)
+                .map_err(SoupErr::from)
+        };
+        let (main_items, project_items, channel_candidates, email_candidates) = tokio::join!(
             main_items_fut,
+            project_items_fut,
             self.handle_comms_request(comms_request),
             self.handle_email_request(email_request),
         );
@@ -534,6 +553,7 @@ where
         let mut items_by_entity: HashMap<(EntityType, String), SoupItem<()>> = HashMap::new();
         for item in main_items?
             .into_iter()
+            .chain(project_items?)
             .chain(channel_candidates?.map(|c| c.item))
             .chain(email_candidates?.map(|c| c.item))
         {
